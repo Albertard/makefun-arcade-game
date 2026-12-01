@@ -5,6 +5,7 @@
 // write byte-identical output.
 import { buildDossier } from './vendor/makefun-game.ts';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -106,8 +107,13 @@ function main() {
   }
 
   // Start from a clean output directory so stale files can never leak in.
-  rmSync(outputDir, { recursive: true, force: true });
+  // Clear only the entries inside it: the grader's /output is a mount
+  // point that the program cannot remove, rename or chmod itself
+  // (rmSync on /output fails with EACCES and exits 1).
   mkdirSync(outputDir, { recursive: true });
+  for (const name of readdirSync(outputDir)) {
+    rmSync(join(outputDir, name), { recursive: true, force: true });
+  }
 
   copyTree(gameDir, join(outputDir, 'game'));
   copyTree(shotsDir, join(outputDir, 'screenshots'));
@@ -123,6 +129,15 @@ function main() {
     fail(`dossier.json is ${dossier.length} bytes, over the cap of ${DOSSIER_MAX_BYTES}`);
   }
   writeFileSync(join(outputDir, 'dossier.json'), dossier);
+
+  // The grader reads /output as another user, so every file it leaves
+  // there must be world-readable (0644) and every directory world
+  // readable and enterable (0755), whatever the process umask is:
+  // copied files keep their read-only source mode and fresh files and
+  // directories take the umask's mode, so set them explicitly.
+  for (const entry of collectEntries(outputDir, '')) {
+    chmodSync(join(outputDir, entry.relative), entry.isDirectory ? 0o755 : 0o644);
+  }
 
   // Whole-output caps: game/ + screenshots/ + dossier.json share them.
   const outputTree = countTree(outputDir);
